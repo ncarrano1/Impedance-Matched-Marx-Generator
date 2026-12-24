@@ -1,0 +1,50 @@
+* 10-stage IMG, only stage 5 fires, 2.0x self-break
+.param Cs=7.995e-08 Ls=1.72e-07 Rs=0.07 V0=200000 vb=2
+.param Z1=1.6694209 tau=1.51e-09 RL=16.694209 tsw=1e-11
+.subckt stage in out q sv params: j=1 tf=0
+C1 c in {Cs} IC={V0}
+L1 c k {Ls} IC=0 Rser=0
+R1 k s {Rs}
+RSW s n R=1u+1e5*exp(-limit(V(q)*1n/{tsw},0,60))
+BQ 0 q I=if((time>{tf})|(abs(V(s)-V(n))>{vb*V0})|(V(q)>1m),1,0)
+CQ q 0 1n IC=0
+BV sv 0 V=abs(V(s)-V(n))
+RV sv 0 1k
+T1 n 0 out 0 Z0={j*Z1} Td={tau}
+.ends
+X1 0 r1 q1 sv1 stage j=1 tf=1
+X2 r1 r2 q2 sv2 stage j=2 tf=1
+X3 r2 r3 q3 sv3 stage j=3 tf=1
+X4 r3 r4 q4 sv4 stage j=4 tf=1
+X5 r4 r5 q5 sv5 stage j=5 tf=0
+X6 r5 r6 q6 sv6 stage j=6 tf=1
+X7 r6 r7 q7 sv7 stage j=7 tf=1
+X8 r7 r8 q8 sv8 stage j=8 tf=1
+X9 r8 r9 q9 sv9 stage j=9 tf=1
+X10 r9 load q10 sv10 stage j=10 tf=1
+RLOAD load 0 {RL}
+.tran 0 6e-07 0 5e-11 uic
+.meas tran Vpk MAX V(load)
+.meas tran Ppk PARAM Vpk*Vpk/RL
+.meas tran sw1 MAX V(sv1)
+.meas tran sw2 MAX V(sv2)
+.meas tran sw3 MAX V(sv3)
+.meas tran sw4 MAX V(sv4)
+.meas tran sw5 MAX V(sv5)
+.meas tran sw6 MAX V(sv6)
+.meas tran sw7 MAX V(sv7)
+.meas tran sw8 MAX V(sv8)
+.meas tran sw9 MAX V(sv9)
+.meas tran sw10 MAX V(sv10)
+.meas tran tc1 WHEN V(q1)=1m RISE=1
+.meas tran tc2 WHEN V(q2)=1m RISE=1
+.meas tran tc3 WHEN V(q3)=1m RISE=1
+.meas tran tc4 WHEN V(q4)=1m RISE=1
+.meas tran tc5 WHEN V(q5)=1m RISE=1
+.meas tran tc6 WHEN V(q6)=1m RISE=1
+.meas tran tc7 WHEN V(q7)=1m RISE=1
+.meas tran tc8 WHEN V(q8)=1m RISE=1
+.meas tran tc9 WHEN V(q9)=1m RISE=1
+.meas tran tc10 WHEN V(q10)=1m RISE=1
+.options plotwinsize=0
+.end

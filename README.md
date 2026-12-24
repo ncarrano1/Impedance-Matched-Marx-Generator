@@ -2,7 +2,8 @@
 
 An independent design study: a basic circuit model of an impedance-matched Marx generator (IMG),
 built to be extended.
-All component values come from one open-access paper (reference 1). No hardware.
+All component values come from one open-access paper (reference 1), and switch figures from
+references 3 and 4. No hardware.
 
 ## How it works
 
@@ -48,15 +49,57 @@ the lowest stress on the line.
 **Open item.** The paper states a 10-90 % power rise time of 126 ns; this model gives 74 ns.
 The model's time from wave arrival at the load to peak is 126.6 ns, so the paper may be quoting that.
 
+## Timing faults, 10 stages
+
+Ten stages with one brick each give 78.2 GW when every switch fires on time. Switches can now
+close by themselves when overvolted. The baseline self-break is 2x the charge voltage, meaning
+the switches run at 50 % of self-break.
+
+![Timing faults](plots/img_faults.png)
+
+**Jitter** (1000 shots each, Gaussian, 2x self-break)
+
+| Jitter per switch, rms | Mean peak power | Output timing, sd | Line overvoltage, 95th percentile | Shots with a self-break |
+|---|---|---|---|---|
+| 1 ns | +1.1 % | 0.9 ns | 1.13x | 0 % |
+| 2 ns | +2.8 % | 1.8 ns | 1.29x | 12 % |
+| 5 ns | +6.8 % | 3.9 ns | 1.79x | 90 % |
+| 10 ns | +12.8 % | 7.0 ns | 2.51x | 100 % |
+
+Published 200 kV brick switches achieve under 2 ns (reference 3). Stage errors do not average
+out: the output carries about 90 % of a single switch's jitter at 1 to 2 ns.
+
+**Late switch.** A switch that has not fired takes the wave from the stages before it. It reaches
+2x its charge voltage when 11.5 ns late at stage 2 and 4.6 ns late at stage 10.
+
+**Prefire.** When stage $k$ fires alone, the line segments on either side ring up like two
+capacitors in series, so the next stage's switch sees about
+
+$$\frac{V_{sw}}{V_0} \approx 1 + \frac{2k}{2k-1}$$
+
+This is always above 2, and 3 at stage 1. The last stage is different because it connects to the load (2.5x).
+
+| Self-break / charge voltage | Outcome of a prefire |
+|---|---|
+| 1.82x (run at 55 %, as on Z, reference 4) | every stage closes, whichever one prefires |
+| 2.0x (50 %) | every stage closes within 44 to 64 ns, 1.2 to 1.9x normal peak power |
+| 2.5x (40 %) | contained, except from stages 1 and 10 |
+| 3.0x (33 %) | always contained |
+
+LTspice matches the Python solver on four of these cases: peak power within 0.1 % and
+cascade closing times within 0.2 ns.
+
 ## Not modeled yet
 
-Switch jitter and prefire, realistic switch resistance, trigger and charging circuits,
-line losses, stray capacitance.
+Switches close instantly once overvolted (no breakdown delay) and have no capacitance, which
+makes the cascade a worst case. Also missing: realistic switch resistance, trigger and charging
+circuits, line losses, stray capacitance.
 
 ## Files
 
 - `img_4stage.asc`: LTspice schematic. Open it and press Run.
 - `sim/`: LTspice netlists. `img_30stage.cir` steps through the three trigger orders.
+- `faults.py`: jitter, late-switch and prefire study. LTspice versions are `sim/img_10stage_*.cir`.
 - `img_model.py`: independent Python solver. `plots.py` runs the studies and draws the figure.
 - `make_spice.py`, `make_schematic.py`: regenerate the LTspice files from the design values.
 - `check_schematic.py`: turns the drawn schematic into a netlist to confirm the wiring.
@@ -65,3 +108,6 @@ line losses, stray capacitance.
 
 1. D. V. Rose et al., Phys. Rev. Accel. Beams 27, 120401 (2024). Component values and benchmark.
 2. W. A. Stygar et al., Phys. Rev. Accel. Beams 20, 040402 (2017). IMG concept.
+3. Field-Distortion Air-Insulated Switches for Next-Generation Pulsed-Power Accelerators, Sandia
+   National Laboratories, OSTI 1395749. Switch jitter.
+4. M. E. Savage, 2017 IEEE Pulsed Power Conference (refurbished Z). Marx switch operating point.

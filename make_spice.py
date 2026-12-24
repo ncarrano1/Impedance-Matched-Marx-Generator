@@ -1,4 +1,5 @@
 """Write compact LTspice netlists from an IMG definition (one X line per stage)."""
+import numpy as np
 from img_model import IMG
 
 def netlist(m, title, tstop=600e-9, tmax=0.1e-9, steps=""):
@@ -29,6 +30,46 @@ def netlist(m, title, tstop=600e-9, tmax=0.1e-9, steps=""):
           ".options plotwinsize=0", ".end"]
     return "\n".join(L) + "\n"
 
+def fault_netlist(m, t_fire, title, tstop=600e-9, tmax=0.05e-9):
+    """Explicit firing time per stage, plus self-breakdown at m.v_break * charge voltage.
+
+    Node q latches: it holds the time since closing, in ns, once the trigger arrives or
+    the switch is overvolted.
+    """
+    N = m.n_stages
+    vb = m.v_break if m.v_break < 1e6 else 1e6
+    L = [f"* {title}",
+         f".param Cs={m.Cs:.6g} Ls={m.Ls:.6g} Rs={m.Rs:.6g} V0={m.V_brick:.6g} vb={vb:g}",
+         f".param Z1={m.Z1:.8g} tau={m.tau:.6g} RL={m.R_load:.8g} tsw={m.t_sw:.3g}",
+         ".subckt stage in out q sv params: j=1 tf=0",
+         "C1 c in {Cs} IC={V0}", "L1 c k {Ls} IC=0 Rser=0", "R1 k s {Rs}",
+         "RSW s n R=1u+1e5*exp(-limit(V(q)*1n/{tsw},0,60))",
+         "BQ 0 q I=if((time>{tf})|(abs(V(s)-V(n))>{vb*V0})|(V(q)>1m),1,0)",
+         "CQ q 0 1n IC=0", "BV sv 0 V=abs(V(s)-V(n))", "RV sv 0 1k",
+         "T1 n 0 out 0 Z0={j*Z1} Td={tau}", ".ends"]
+    for j in range(1, N + 1):
+        tf = t_fire[j - 1] if t_fire[j - 1] < 1 else 1        # 1 s = never triggered
+        L.append(f"X{j} {'0' if j == 1 else 'r%d' % (j-1)} {'load' if j == N else 'r%d' % j} q{j} sv{j} stage j={j} tf={tf:.6g}")
+    L += ["RLOAD load 0 {RL}", f".tran 0 {tstop:.4g} 0 {tmax:.4g} uic",
+          ".meas tran Vpk MAX V(load)", ".meas tran Ppk PARAM Vpk*Vpk/RL"]
+    L += [f".meas tran sw{j} MAX V(sv{j})" for j in range(1, N + 1)]
+    L += [f".meas tran tc{j} WHEN V(q{j})=1m RISE=1" for j in range(1, N + 1)]
+    L += [".options plotwinsize=0", ".end"]
+    return "\n".join(L) + "\n"
+
+def fault_cases():
+    """The four 10-stage timing faults checked in both LTspice and Python."""
+    seq = np.arange(10) * 1.51e-9
+    never = np.full(10, np.inf)
+    jit = seq + 20e-9 + 5e-9 * np.random.default_rng(3).standard_normal(10)
+    late = seq.copy(); late[4] += 20e-9
+    pre = never.copy(); pre[4] = 0
+    return [("img_10stage_jitter", IMG(10, v_break=2.0), jit, "10-stage IMG, one draw of 5 ns rms jitter"),
+            ("img_10stage_late", IMG(10), late, "10-stage IMG, stage 5 fires 20 ns late, ideal switches"),
+            ("img_10stage_prefire", IMG(10, v_break=2.0), pre, "10-stage IMG, only stage 5 fires, 2.0x self-break"),
+            ("img_10stage_prefire_held", IMG(10, v_break=2.5), pre, "10-stage IMG, only stage 5 fires, 2.5x self-break")]
+
+
 if __name__ == "__main__":
     st = ".step param ord list 1 0 -1"
     open("sim/img_1stage.cir", "w").write(netlist(IMG(1), "Single IMG stage into matched load"))
@@ -38,3 +79,5 @@ if __name__ == "__main__":
     open("sim/img_4stage_loadsweep.cir", "w").write(sweep.replace(" RL=6.6776835", ""))
     open("sim/img_30stage.cir", "w").write(netlist(IMG(30, 2, Z1=1.1171333, R_load=33.514),
          "30-stage idealized IMG benchmark (Rose 2024), three trigger orders", steps=st))
+    for name, m, tf, title in fault_cases():
+        open(f"sim/{name}.cir", "w").write(fault_netlist(m, tf, title))

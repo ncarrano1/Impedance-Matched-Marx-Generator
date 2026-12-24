@@ -24,6 +24,7 @@ class IMG:
     R_load: float = None       # None -> equal to last segment
     t_sw: float = 1e-11        # switch closing time constant
     R_open: float = 1e5
+    v_break: float = np.inf    # self-break voltage / charge voltage (inf = ideal switch)
 
     def __post_init__(self):
         self.Cs = self.n_bricks * self.C / 2
@@ -40,49 +41,75 @@ class IMG:
         return 0.5 * self.n_stages * self.Cs * self.V_brick**2
 
 
-def simulate(m, t_fire=None, t_end=600e-9, n_sub=60):
-    """t_fire: firing time of each stage; default is j*tau (follows the wave)."""
+def simulate(m, t_fire=None, t_end=600e-9, n_sub=60, full=True):
+    """Integrate the IMG and return waveforms.
+
+    t_fire : firing time of each stage; default j*tau (follows the wave). Use inf
+             for a switch that never closes. Shape (N,) for one shot or
+             (M, N) for M independent shots solved together.
+    Switches also close by themselves when |V| exceeds m.v_break * m.V_brick;
+    the time each one actually closed is returned as t_close.
+    full   : also keep stage currents and node, segment and switch voltages.
+    """
     N, dt = m.n_stages, m.tau / n_sub
     if t_fire is None:
         t_fire = np.arange(N) * m.tau
     t_fire = np.asarray(t_fire, float)
+    single = t_fire.ndim == 1
+    t_fire = np.atleast_2d(t_fire)
+    t_close = t_fire.copy()                       # moves earlier if a switch self-breaks
+    M = len(t_fire); S = (M, N)
     steps = int(t_end / dt)
     t = np.arange(steps) * dt
     Zr = m.Z1 * np.arange(1, N + 1)               # segment after stage j
     Zl = m.Z1 * np.arange(0, N)                   # segment before stage j (0 = short)
-    f = np.zeros((n_sub, N)); b = np.zeros((n_sub, N))   # waves in flight
-    Vc = np.full(N, m.V_brick, float); drive = np.zeros(N)
-    I = Vc / m.R_open                            # open-switch leakage
+    f = np.zeros((n_sub, *S)); b = np.zeros((n_sub, *S))   # waves in flight
+    Vc = np.full(S, m.V_brick, float); drive = np.zeros(S)
+    I = Vc / m.R_open                             # open-switch leakage
     gam = (m.R_load - Zr[-1]) / (m.R_load + Zr[-1])
-    out = np.zeros(steps); Is = np.zeros((steps, N)); Vsw = np.zeros((steps, N))
-    Vnode = np.zeros((steps, N)); Vseg = np.zeros((steps, N))
+    out = np.zeros((steps, M))
+    Vsw_max = np.zeros(S); Vseg_max = np.zeros(S); E_sw = np.zeros(M)
+    if full:
+        Is, Vsw, Vnode, Vseg = (np.zeros((steps, *S)) for _ in range(4))
     a = dt / (2 * m.Ls); c = dt / (2 * m.Cs)
     Rt_old = m.Rs + m.R_open + Zl + Zr
-    Esw = 0.0
+    f_in = np.zeros(S)
     for k in range(steps):
         i = k % n_sub
         f_end, b_start = f[i].copy(), b[i].copy()        # arrivals, launched tau ago
-        f_in = np.concatenate(([0.0], f_end[:-1]))
+        f_in[:, 1:] = f_end[:, :-1]
         drv = 2 * f_in - 2 * b_start
-        x = np.clip((t[k] - t_fire) / m.t_sw, 0, 60)
-        Rsw = m.R_open * np.exp(-x)
+        Rsw = m.R_open * np.exp(-np.clip((t[k] - t_close) / m.t_sw, 0, 60))
         Rt = m.Rs + Rsw + Zl + Zr
         I_new = (I * (1 - a * Rt_old - a * c) + a * (2 * Vc + drv + drive)) / (1 + a * Rt + a * c)
         Vc = Vc - c * (I + I_new)
         I, Rt_old, drive = I_new, Rt, drv
         f[i] = b_start + Zr * I                          # launched forward
-        VL = (1 + gam) * f_end[-1]
         # backward wave launched at the end of each segment
-        b[i, :-1] = f_end[:-1] - Zr[:-1] * I[1:]
-        b[i, -1] = gam * f_end[-1]
-        Vnode[k, :-1] = 2 * f_end[:-1] - Zr[:-1] * I[1:]   # segment end = next stage input
-        Vnode[k, -1] = VL
-        Vseg[k] = 2 * b_start + Zr * I                    # segment start
-        out[k], Is[k], Vsw[k] = VL, I, Rsw * I
-        Esw += np.sum(Rsw * I**2) * dt
+        b[i, :, :-1] = f_end[:, :-1] - Zr[:-1] * I[:, 1:]
+        b[i, :, -1] = gam * f_end[:, -1]
+        out[k] = (1 + gam) * f_end[:, -1]
+        vsw, vseg = Rsw * I, 2 * b_start + Zr * I
+        np.maximum(Vsw_max, np.abs(vsw), out=Vsw_max)
+        over = (np.abs(vsw) > m.v_break * m.V_brick) & (t[k] < t_close)
+        t_close[over] = t[k]
+        np.maximum(Vseg_max, np.abs(vseg), out=Vseg_max)
+        E_sw += np.sum(vsw * I, axis=1) * dt
+        if full:
+            Vnode[k, :, :-1] = 2 * f_end[:, :-1] - Zr[:-1] * I[:, 1:]  # end = next stage input
+            Vnode[k, :, -1] = out[k]
+            Is[k], Vsw[k], Vseg[k] = I, vsw, vseg
     P = out**2 / m.R_load
-    return dict(t=t, V=out, I=out / m.R_load, P=P, Is=Is, Vsw=Vsw, Vnode=Vnode, Vseg=Vseg,
-                E_load=np.trapezoid(P, t), Vc=Vc, E_sw=Esw)
+    r = dict(V=out, I=out / m.R_load, P=P, E_load=np.trapezoid(P, t, axis=0), E_sw=E_sw)
+    if full:
+        r.update(Is=Is, Vsw=Vsw, Vnode=Vnode, Vseg=Vseg)
+    if single:                                    # drop the shot axis
+        r = {k: (v[:, 0] if v.ndim > 1 else v[0]) for k, v in r.items()}
+        r.update(Vc=Vc[0], t_close=t_close[0], Vsw_max=Vsw_max[0], Vseg_max=Vseg_max[0])
+    else:
+        r.update(Vc=Vc, t_close=t_close, Vsw_max=Vsw_max, Vseg_max=Vseg_max)
+    r["t"] = t
+    return r
 
 
 def metrics(m, r):
