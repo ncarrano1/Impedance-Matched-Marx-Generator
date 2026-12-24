@@ -1,0 +1,31 @@
+* extracted from img_4stage.asc
+C1 x5 0 {Cs} IC={V0}
+L1 x6 x5 {Ls} IC=0 Rser=0
+R1 x7 x6 {Rs}
+RSW1 x8 x7 R=1u+1e5*exp(-limit((time-0*tau)/tsw,0,60))
+T1 x8 0 r1 0 Td={tau} Z0={1*Z1}
+C2 x9 r1 {Cs} IC={V0}
+L2 x10 x9 {Ls} IC=0 Rser=0
+R2 x11 x10 {Rs}
+RSW2 x12 x11 R=1u+1e5*exp(-limit((time-1*tau)/tsw,0,60))
+T2 x12 0 r2 0 Td={tau} Z0={2*Z1}
+C3 x13 r2 {Cs} IC={V0}
+L3 x14 x13 {Ls} IC=0 Rser=0
+R3 x15 x14 {Rs}
+RSW3 x16 x15 R=1u+1e5*exp(-limit((time-2*tau)/tsw,0,60))
+T3 x16 0 r3 0 Td={tau} Z0={3*Z1}
+C4 x17 r3 {Cs} IC={V0}
+L4 x18 x17 {Ls} IC=0 Rser=0
+R4 x19 x18 {Rs}
+RSW4 x20 x19 R=1u+1e5*exp(-limit((time-3*tau)/tsw,0,60))
+T4 x20 0 load 0 Td={tau} Z0={4*Z1}
+RLOAD load 0 {RL}
+.param Cs=7.995e-08 Ls=1.72e-07 Rs=0.07 V0=200000
+.param Z1=1.669421 tau=1.51e-09 RL=6.677684 tsw=1e-11
+.tran 0 600n 0 0.1n uic
+.meas tran Vpk MAX V(load)
+.meas tran Ppk PARAM Vpk*Vpk/RL
+.meas tran Eload INTEG V(load)*V(load)/RL
+.meas tran eff PARAM Eload/6396
+.options plotwinsize=0
+.end

@@ -1,0 +1,34 @@
+* 4-stage IMG, load sweep
+.param N=4 Cs=7.995e-08 Ls=1.72e-07 Rs=0.07 V0=200000
+.param Z1=1.6694209 tau=1.51e-09 tsw=1e-11 E0=6396
+* ord: 1 = sequential (follows the wave), 0 = simultaneous, -1 = reversed
+.param ord=1
+.step param RL list 3.3388 6.6777 10 11 12 13.3554 20
+.subckt stage in out params: j=1
+.param tf={if(ord>0,(j-1)*tau,if(ord<0,(N-j)*tau,0))}
+C1 c in {Cs} IC={V0}
+L1 c k {Ls} IC=0 Rser=0
+R1 k s {Rs}
+RSW s n R=1u+1e5*exp(-limit((time-{tf})/{tsw},0,60))
+T1 n 0 out 0 Z0={j*Z1} Td={tau}
+.ends
+X1 0 r1 stage j=1
+X2 r1 r2 stage j=2
+X3 r2 r3 stage j=3
+X4 r3 load stage j=4
+RLOAD load 0 {RL}
+.tran 0 6e-07 0 2.5e-11 uic
+.meas tran Vpk MAX V(load)
+.meas tran Ppk PARAM Vpk*Vpk/RL
+.meas tran tpk WHEN V(load)=Vpk*0.99999 RISE=1
+* power 10-90%: V = sqrt(0.1), sqrt(0.9) of peak
+.meas tran p10 WHEN V(load)=0.3162278*Vpk RISE=1
+.meas tran p90 WHEN V(load)=0.9486833*Vpk RISE=1
+.meas tran prise PARAM p90-p10
+.meas tran h1 WHEN V(load)=0.7071068*Vpk RISE=1
+.meas tran h2 WHEN V(load)=0.7071068*Vpk FALL=1
+.meas tran pfwhm PARAM h2-h1
+.meas tran Eload INTEG V(load)*V(load)/RL
+.meas tran eff PARAM Eload/E0
+.options plotwinsize=0
+.end

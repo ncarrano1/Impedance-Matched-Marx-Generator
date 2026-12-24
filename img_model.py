@@ -1,0 +1,95 @@
+"""Impedance-matched Marx generator (IMG): circuit + travelling-wave solver.
+
+Each stage is a series R-L-C-switch sitting between two line segments:
+
+  seg j-1 (Z=(j-1)Z1) --[ C_s  L_s  R_s  switch ]-- seg j (Z=j*Z1) -- ...
+
+Lines are ideal and are handled by the method of characteristics; the lumped
+stage is integrated with the trapezoidal rule. Independent of LTspice.
+"""
+from dataclasses import dataclass
+import numpy as np
+
+
+@dataclass
+class IMG:
+    n_stages: int = 4
+    n_bricks: int = 1          # bricks in parallel per stage
+    C: float = 159.9e-9        # one capacitor (two in series per brick)
+    L: float = 86e-9           # half-brick inductance
+    R: float = 0.035           # half-brick resistance
+    V_brick: float = 200e3     # +/-100 kV charge
+    tau: float = 1.51e-9       # line transit time per stage
+    Z1: float = None           # impedance step per stage (None -> matched)
+    R_load: float = None       # None -> equal to last segment
+    t_sw: float = 1e-11        # switch closing time constant
+    R_open: float = 1e5
+
+    def __post_init__(self):
+        self.Cs = self.n_bricks * self.C / 2
+        self.Ls = 2 * self.L / self.n_bricks
+        self.Rs = 2 * self.R / self.n_bricks
+        self.Zc = np.sqrt(self.Ls / self.Cs)
+        if self.Z1 is None:                       # Stygar matched value
+            self.Z1 = 1.1 * self.Zc + 0.8 * self.Rs
+        if self.R_load is None:
+            self.R_load = self.n_stages * self.Z1
+
+    @property
+    def E0(self):
+        return 0.5 * self.n_stages * self.Cs * self.V_brick**2
+
+
+def simulate(m, t_fire=None, t_end=600e-9, n_sub=60):
+    """t_fire: firing time of each stage; default is j*tau (follows the wave)."""
+    N, dt = m.n_stages, m.tau / n_sub
+    if t_fire is None:
+        t_fire = np.arange(N) * m.tau
+    t_fire = np.asarray(t_fire, float)
+    steps = int(t_end / dt)
+    t = np.arange(steps) * dt
+    Zr = m.Z1 * np.arange(1, N + 1)               # segment after stage j
+    Zl = m.Z1 * np.arange(0, N)                   # segment before stage j (0 = short)
+    f = np.zeros((n_sub, N)); b = np.zeros((n_sub, N))   # waves in flight
+    Vc = np.full(N, m.V_brick, float); drive = np.zeros(N)
+    I = Vc / m.R_open                            # open-switch leakage
+    gam = (m.R_load - Zr[-1]) / (m.R_load + Zr[-1])
+    out = np.zeros(steps); Is = np.zeros((steps, N)); Vsw = np.zeros((steps, N))
+    Vnode = np.zeros((steps, N)); Vseg = np.zeros((steps, N))
+    a = dt / (2 * m.Ls); c = dt / (2 * m.Cs)
+    Rt_old = m.Rs + m.R_open + Zl + Zr
+    Esw = 0.0
+    for k in range(steps):
+        i = k % n_sub
+        f_end, b_start = f[i].copy(), b[i].copy()        # arrivals, launched tau ago
+        f_in = np.concatenate(([0.0], f_end[:-1]))
+        drv = 2 * f_in - 2 * b_start
+        x = np.clip((t[k] - t_fire) / m.t_sw, 0, 60)
+        Rsw = m.R_open * np.exp(-x)
+        Rt = m.Rs + Rsw + Zl + Zr
+        I_new = (I * (1 - a * Rt_old - a * c) + a * (2 * Vc + drv + drive)) / (1 + a * Rt + a * c)
+        Vc = Vc - c * (I + I_new)
+        I, Rt_old, drive = I_new, Rt, drv
+        f[i] = b_start + Zr * I                          # launched forward
+        VL = (1 + gam) * f_end[-1]
+        # backward wave launched at the end of each segment
+        b[i, :-1] = f_end[:-1] - Zr[:-1] * I[1:]
+        b[i, -1] = gam * f_end[-1]
+        Vnode[k, :-1] = 2 * f_end[:-1] - Zr[:-1] * I[1:]   # segment end = next stage input
+        Vnode[k, -1] = VL
+        Vseg[k] = 2 * b_start + Zr * I                    # segment start
+        out[k], Is[k], Vsw[k] = VL, I, Rsw * I
+        Esw += np.sum(Rsw * I**2) * dt
+    P = out**2 / m.R_load
+    return dict(t=t, V=out, I=out / m.R_load, P=P, Is=Is, Vsw=Vsw, Vnode=Vnode, Vseg=Vseg,
+                E_load=np.trapezoid(P, t), Vc=Vc, E_sw=Esw)
+
+
+def metrics(m, r):
+    t, V, P = r["t"], r["V"], r["P"]
+    k = P.argmax(); pk = V[k]
+    first = lambda x: t[np.argmax(V >= x * pk)]
+    half = t[P >= P[k] / 2]
+    return dict(Vpk=pk, Ipk=pk / m.R_load, Ppk=P[k], tpk=t[k],
+                rise=first(.9) - first(.1), fwhm=half[-1] - half[0],
+                eff=r["E_load"] / m.E0)
