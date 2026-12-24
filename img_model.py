@@ -25,6 +25,9 @@ class IMG:
     t_sw: float = 1e-11        # switch closing time constant
     R_open: float = 1e5
     v_break: float = np.inf    # self-break voltage / charge voltage (inf = ideal switch)
+    t_delay: float = 0.0       # breakdown delay at exactly the self-break voltage
+    heal: bool = False         # True: breakdown progress resets whenever V drops below self-break
+    C_sw: float = 0.0          # capacitance across each switch
 
     def __post_init__(self):
         self.Cs = self.n_bricks * self.C / 2
@@ -48,7 +51,8 @@ def simulate(m, t_fire=None, t_end=600e-9, n_sub=60, full=True):
              for a switch that never closes. Shape (N,) for one shot or
              (M, N) for M independent shots solved together.
     Switches also close by themselves when |V| exceeds m.v_break * m.V_brick;
-    the time each one actually closed is returned as t_close.
+    the time each one actually closed is returned as t_close. With m.t_delay set, closing
+    takes t_delay at self-break voltage and less above it; progress is kept between peaks.
     full   : also keep stage currents and node, segment and switch voltages.
     """
     N, dt = m.n_stages, m.tau / n_sub
@@ -74,14 +78,24 @@ def simulate(m, t_fire=None, t_end=600e-9, n_sub=60, full=True):
     a = dt / (2 * m.Ls); c = dt / (2 * m.Cs)
     Rt_old = m.Rs + m.R_open + Zl + Zr
     f_in = np.zeros(S)
+    Vs = I * m.R_open; damage = np.zeros(S)       # switch voltage, breakdown progress (closes at 1)
+    g = dt / (2 * m.C_sw) if m.C_sw else 0.0
     for k in range(steps):
         i = k % n_sub
         f_end, b_start = f[i].copy(), b[i].copy()        # arrivals, launched tau ago
         f_in[:, 1:] = f_end[:, :-1]
         drv = 2 * f_in - 2 * b_start
         Rsw = m.R_open * np.exp(-np.clip((t[k] - t_close) / m.t_sw, 0, 60))
-        Rt = m.Rs + Rsw + Zl + Zr
-        I_new = (I * (1 - a * Rt_old - a * c) + a * (2 * Vc + drv + drive)) / (1 + a * Rt + a * c)
+        if m.C_sw:                                       # switch voltage is a state variable
+            R0 = m.Rs + Zl + Zr
+            h = Rsw / (Rsw + dt / m.C_sw)
+            I_new = ((I * (1 - a * R0 - a * c - a * h * g) + a * (2 * Vc + drv + drive - (1 + h) * Vs))
+                     / (1 + a * R0 + a * c + a * h * g))
+            Vs = h * (Vs + g * (I + I_new)); Rt = R0
+        else:
+            Rt = m.Rs + Rsw + Zl + Zr
+            I_new = (I * (1 - a * Rt_old - a * c) + a * (2 * Vc + drv + drive)) / (1 + a * Rt + a * c)
+            Vs = Rsw * I_new
         Vc = Vc - c * (I + I_new)
         I, Rt_old, drive = I_new, Rt, drv
         f[i] = b_start + Zr * I                          # launched forward
@@ -89,9 +103,16 @@ def simulate(m, t_fire=None, t_end=600e-9, n_sub=60, full=True):
         b[i, :, :-1] = f_end[:, :-1] - Zr[:-1] * I[:, 1:]
         b[i, :, -1] = gam * f_end[:, -1]
         out[k] = (1 + gam) * f_end[:, -1]
-        vsw, vseg = Rsw * I, 2 * b_start + Zr * I
+        vsw, vseg = Vs, 2 * b_start + Zr * I
         np.maximum(Vsw_max, np.abs(vsw), out=Vsw_max)
-        over = (np.abs(vsw) > m.v_break * m.V_brick) & (t[k] < t_close)
+        x = np.abs(vsw) / (m.v_break * m.V_brick)
+        if m.t_delay:                                    # T. H. Martin law, delay ~ V^-3.44
+            damage += np.where(x > 1, x**3.44, 0) * dt / m.t_delay
+            over = (damage >= 1) & (t[k] < t_close)
+            if m.heal:
+                damage[(x <= 1) & (damage < 1)] = 0
+        else:
+            over = (x > 1) & (t[k] < t_close)
         t_close[over] = t[k]
         np.maximum(Vseg_max, np.abs(vseg), out=Vseg_max)
         E_sw += np.sum(vsw * I, axis=1) * dt
@@ -120,3 +141,19 @@ def metrics(m, r):
     return dict(Vpk=pk, Ipk=pk / m.R_load, Ppk=P[k], tpk=t[k],
                 rise=first(.9) - first(.1), fwhm=half[-1] - half[0],
                 eff=r["E_load"] / m.E0)
+
+
+def air_gap_delay(psia, gap_cm, V_kV):
+    """T. H. Martin (1989): rho*tau = 97800 (E/rho)^-3.44, in g/cc, s and kV/cm (dry air, 20 C)."""
+    rho = 1.204e-3 * psia / 14.696
+    return 97800 * (V_kV / gap_cm / rho) ** -3.44 / rho
+
+
+def real_switch(fraction, C_sw=50e-12, n_stages=10, **kw):
+    """IMG with air switches run at this fraction of self-break.
+
+    Reference point: 0.95 cm gap, 242 psia, 60 % of self-break at 200 kV. Other fractions
+    are reached by changing pressure, taking self-break as proportional to pressure.
+    """
+    delay = air_gap_delay(242 * 0.6 / fraction, 0.95, 200 / fraction)
+    return IMG(n_stages, v_break=1 / fraction, t_delay=delay, C_sw=C_sw, **kw)

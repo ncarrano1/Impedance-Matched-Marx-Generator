@@ -1,6 +1,6 @@
 """Write compact LTspice netlists from an IMG definition (one X line per stage)."""
 import numpy as np
-from img_model import IMG
+from img_model import IMG, real_switch
 
 def netlist(m, title, tstop=600e-9, tmax=0.1e-9, steps=""):
     N = m.n_stages
@@ -38,15 +38,22 @@ def fault_netlist(m, t_fire, title, tstop=600e-9, tmax=0.05e-9):
     """
     N = m.n_stages
     vb = m.v_break if m.v_break < 1e6 else 1e6
+    broke = "(V(d)>1)" if m.t_delay else "(abs(V(s)-V(n))>{vb*V0})"
+    extra = []
+    if m.C_sw:
+        extra.append(f"CSW s n {m.C_sw:.4g} IC={{V0}}")
+    if m.t_delay:                      # node d: breakdown progress, closes at 1 (delay ~ V^-3.44)
+        extra += [f"BD 0 d I=if(abs(V(s)-V(n))>{{vb*V0}},pwr(abs(V(s)-V(n))/{{vb*V0}},3.44)/{m.t_delay*1e9:.5g},0)",
+                  "CD d 0 1n IC=0"]
     L = [f"* {title}",
          f".param Cs={m.Cs:.6g} Ls={m.Ls:.6g} Rs={m.Rs:.6g} V0={m.V_brick:.6g} vb={vb:g}",
          f".param Z1={m.Z1:.8g} tau={m.tau:.6g} RL={m.R_load:.8g} tsw={m.t_sw:.3g}",
          ".subckt stage in out q sv params: j=1 tf=0",
          "C1 c in {Cs} IC={V0}", "L1 c k {Ls} IC=0 Rser=0", "R1 k s {Rs}",
          "RSW s n R=1u+1e5*exp(-limit(V(q)*1n/{tsw},0,60))",
-         "BQ 0 q I=if((time>{tf})|(abs(V(s)-V(n))>{vb*V0})|(V(q)>1m),1,0)",
+         "BQ 0 q I=if((time>{tf})|" + broke + "|(V(q)>1m),1,0)",
          "CQ q 0 1n IC=0", "BV sv 0 V=abs(V(s)-V(n))", "RV sv 0 1k",
-         "T1 n 0 out 0 Z0={j*Z1} Td={tau}", ".ends"]
+         *extra, "T1 n 0 out 0 Z0={j*Z1} Td={tau}", ".ends"]
     for j in range(1, N + 1):
         tf = t_fire[j - 1] if t_fire[j - 1] < 1 else 1        # 1 s = never triggered
         L.append(f"X{j} {'0' if j == 1 else 'r%d' % (j-1)} {'load' if j == N else 'r%d' % j} q{j} sv{j} stage j={j} tf={tf:.6g}")
@@ -58,7 +65,7 @@ def fault_netlist(m, t_fire, title, tstop=600e-9, tmax=0.05e-9):
     return "\n".join(L) + "\n"
 
 def fault_cases():
-    """The four 10-stage timing faults checked in both LTspice and Python."""
+    """The 10-stage timing faults checked in both LTspice and Python."""
     seq = np.arange(10) * 1.51e-9
     never = np.full(10, np.inf)
     jit = seq + 20e-9 + 5e-9 * np.random.default_rng(3).standard_normal(10)
@@ -67,7 +74,9 @@ def fault_cases():
     return [("img_10stage_jitter", IMG(10, v_break=2.0), jit, "10-stage IMG, one draw of 5 ns rms jitter"),
             ("img_10stage_late", IMG(10), late, "10-stage IMG, stage 5 fires 20 ns late, ideal switches"),
             ("img_10stage_prefire", IMG(10, v_break=2.0), pre, "10-stage IMG, only stage 5 fires, 2.0x self-break"),
-            ("img_10stage_prefire_held", IMG(10, v_break=2.5), pre, "10-stage IMG, only stage 5 fires, 2.5x self-break")]
+            ("img_10stage_prefire_held", IMG(10, v_break=2.5), pre, "10-stage IMG, only stage 5 fires, 2.5x self-break"),
+            ("img_10stage_prefire_real", real_switch(0.6), pre, "10-stage IMG, stage 5 prefires, 50 pF switches with delay, run at 60 %"),
+            ("img_10stage_prefire_real_held", real_switch(0.5), pre, "10-stage IMG, stage 5 prefires, 50 pF switches with delay, run at 50 %")]
 
 
 if __name__ == "__main__":

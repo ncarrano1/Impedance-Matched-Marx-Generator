@@ -3,7 +3,7 @@
 An independent design study: a basic circuit model of an impedance-matched Marx generator (IMG),
 built to be extended.
 All component values come from one open-access paper (reference 1), and switch figures from
-references 3 and 4. No hardware.
+references 3 to 6. No hardware.
 
 ## How it works
 
@@ -89,17 +89,52 @@ This is always above 2, and 3 at stage 1. The last stage is different because it
 LTspice matches the Python solver on four of these cases: peak power within 0.1 % and
 cascade closing times within 0.2 ns.
 
+## Prefire with more realistic switches
+
+The study above lets switches close instantly and gives them no capacitance. This one adds both
+and moves to the published operating point for these switches, about 60 % of self-break (reference 3).
+
+![Realistic switches](plots/img_real_switches.png)
+
+- **Breakdown delay.** From T. H. Martin's empirical law (reference 5),
+  $\rho\tau = 97800\,(E/\rho)^{-3.44}$, in g/cm³, s and kV/cm. Dry air at 242 psia (reference 3) with
+  a 0.95 cm gap (reference 6) gives 12 ns at self-break voltage, and less when overvolted.
+- **Switch capacitance.** 50 pF is an assumed value. No published figure was found, so it is swept from 0 to 200 pF.
+
+**The cascade survives.** At 60 %, a prefire at any stage still closes all 10, now in 58 to 87 ns.
+Peak load power is 1.1 to 2.0x normal, so the instant-breakdown case was not a worst case for power.
+
+| Run at, % of self-break | Prefires (of 10) that fire every stage | Same, if breakdown progress resets between voltage peaks |
+|---|---|---|
+| 60 % | 10 | 10 |
+| 55 % | 10 | 7 |
+| 50 % | 5 | 3 |
+| 45 % | 1 | 1 |
+| 40 % | 1 | 1 |
+| 35 % | 0 | 0 |
+
+The one that persists down to 40 % is stage 1. Lower percentages are reached by raising the gas pressure.
+
+**What could change this.** The delay is an estimate. If it were really 24 ns *and* a partial
+breakdown healed between voltage peaks, only 4 of 10 prefires would cascade at 60 %. Capacitance
+matters little up to about 50 pF.
+
+**Normal shots are fine.** With 2 ns jitter, peak power rises 2.5 % and no switch self-breaks in 1000 shots.
+
+LTspice matches the Python solver on two of these cases (stage 5 at 60 % and at 50 %): peak
+power within 0.1 % and closing times within 0.15 ns.
+
 ## Not modeled yet
 
-Switches close instantly once overvolted (no breakdown delay) and have no capacitance, which
-makes the cascade a worst case. Also missing: realistic switch resistance, trigger and charging
-circuits, line losses, stray capacitance.
+Realistic switch resistance, trigger and charging circuits, line losses, stray capacitance to
+ground, shot-to-shot scatter in breakdown voltage.
 
 ## Files
 
 - `img_4stage.asc`: LTspice schematic. Open it and press Run.
 - `sim/`: LTspice netlists. `img_30stage.cir` steps through the three trigger orders.
 - `faults.py`: jitter, late-switch and prefire study. LTspice versions are `sim/img_10stage_*.cir`.
+- `real_switches.py`: prefire study with switch capacitance and breakdown delay.
 - `img_model.py`: independent Python solver. `plots.py` runs the studies and draws the figure.
 - `make_spice.py`, `make_schematic.py`: regenerate the LTspice files from the design values.
 - `check_schematic.py`: turns the drawn schematic into a netlist to confirm the wiring.
@@ -109,5 +144,7 @@ circuits, line losses, stray capacitance.
 1. D. V. Rose et al., Phys. Rev. Accel. Beams 27, 120401 (2024). Component values and benchmark.
 2. W. A. Stygar et al., Phys. Rev. Accel. Beams 20, 040402 (2017). IMG concept.
 3. Field-Distortion Air-Insulated Switches for Next-Generation Pulsed-Power Accelerators, Sandia
-   National Laboratories, OSTI 1395749. Switch jitter.
+   National Laboratories, OSTI 1395749. Switch jitter, pressure and operating point.
 4. M. E. Savage, 2017 IEEE Pulsed Power Conference (refurbished Z). Marx switch operating point.
+5. T. H. Martin, An Empirical Formula for Gas Switch Breakdown Delay, IEEE Pulsed Power Conference (1989).
+6. US Patent 9,294,085. Electrode gap of a 200 kV, 242 psia gas switch.
