@@ -72,7 +72,7 @@ def simulate(m, t_fire=None, t_end=600e-9, n_sub=60, full=True):
     I = Vc / m.R_open                             # open-switch leakage
     gam = (m.R_load - Zr[-1]) / (m.R_load + Zr[-1])
     out = np.zeros((steps, M))
-    Vsw_max = np.zeros(S); Vseg_max = np.zeros(S); E_sw = np.zeros(M)
+    Vsw_max = np.zeros(S); Vseg_max = np.zeros(S); I_max = np.zeros(S); Vc_min = Vc.copy(); E_sw = np.zeros(M)
     if full:
         Is, Vsw, Vnode, Vseg = (np.zeros((steps, *S)) for _ in range(4))
     a = dt / (2 * m.Ls); c = dt / (2 * m.Cs)
@@ -115,6 +115,7 @@ def simulate(m, t_fire=None, t_end=600e-9, n_sub=60, full=True):
             over = (x > 1) & (t[k] < t_close)
         t_close[over] = t[k]
         np.maximum(Vseg_max, np.abs(vseg), out=Vseg_max)
+        np.maximum(I_max, np.abs(I), out=I_max); np.minimum(Vc_min, Vc, out=Vc_min)
         E_sw += np.sum(vsw * I, axis=1) * dt
         if full:
             Vnode[k, :, :-1] = 2 * f_end[:, :-1] - Zr[:-1] * I[:, 1:]  # end = next stage input
@@ -126,9 +127,10 @@ def simulate(m, t_fire=None, t_end=600e-9, n_sub=60, full=True):
         r.update(Is=Is, Vsw=Vsw, Vnode=Vnode, Vseg=Vseg)
     if single:                                    # drop the shot axis
         r = {k: (v[:, 0] if v.ndim > 1 else v[0]) for k, v in r.items()}
-        r.update(Vc=Vc[0], t_close=t_close[0], Vsw_max=Vsw_max[0], Vseg_max=Vseg_max[0])
+        r.update(Vc=Vc[0], t_close=t_close[0], Vsw_max=Vsw_max[0], Vseg_max=Vseg_max[0],
+                 I_max=I_max[0], Vc_min=Vc_min[0])
     else:
-        r.update(Vc=Vc, t_close=t_close, Vsw_max=Vsw_max, Vseg_max=Vseg_max)
+        r.update(Vc=Vc, t_close=t_close, Vsw_max=Vsw_max, Vseg_max=Vseg_max, I_max=I_max, Vc_min=Vc_min)
     r["t"] = t
     return r
 

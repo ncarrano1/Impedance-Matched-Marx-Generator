@@ -30,11 +30,12 @@ def netlist(m, title, tstop=600e-9, tmax=0.1e-9, steps=""):
           ".options plotwinsize=0", ".end"]
     return "\n".join(L) + "\n"
 
-def fault_netlist(m, t_fire, title, tstop=600e-9, tmax=0.05e-9):
+def fault_netlist(m, t_fire, title, tstop=600e-9, tmax=0.05e-9, stress=False):
     """Explicit firing time per stage, plus self-breakdown at m.v_break * charge voltage.
 
     Node q latches: it holds the time since closing, in ns, once the trigger arrives or
-    the switch is overvolted.
+    the switch is overvolted. stress=True also brings out the line voltage (vn), capacitor
+    voltage (vc) and stage current in amps (ir) and measures their extremes.
     """
     N = m.n_stages
     vb = m.v_break if m.v_break < 1e6 else 1e6
@@ -45,10 +46,13 @@ def fault_netlist(m, t_fire, title, tstop=600e-9, tmax=0.05e-9):
     if m.t_delay:                      # node d: breakdown progress, closes at 1 (delay ~ V^-3.44)
         extra += [f"BD 0 d I=if(abs(V(s)-V(n))>{{vb*V0}},pwr(abs(V(s)-V(n))/{{vb*V0}},3.44)/{m.t_delay*1e9:.5g},0)",
                   "CD d 0 1n IC=0"]
+    if stress:
+        extra += ["BVN vn 0 V=V(n)", "RVN vn 0 1k", "BVC vc 0 V=V(c)-V(in)", "RVC vc 0 1k",
+                  "BIR ir 0 V=(V(k)-V(s))/{Rs}", "RIR ir 0 1k"]
     L = [f"* {title}",
          f".param Cs={m.Cs:.6g} Ls={m.Ls:.6g} Rs={m.Rs:.6g} V0={m.V_brick:.6g} vb={vb:g}",
          f".param Z1={m.Z1:.8g} tau={m.tau:.6g} RL={m.R_load:.8g} tsw={m.t_sw:.3g}",
-         ".subckt stage in out q sv params: j=1 tf=0",
+         f".subckt stage in out q sv{' vn vc ir' if stress else ''} params: j=1 tf=0",
          "C1 c in {Cs} IC={V0}", "L1 c k {Ls} IC=0 Rser=0", "R1 k s {Rs}",
          "RSW s n R=1u+1e5*exp(-limit(V(q)*1n/{tsw},0,60))",
          "BQ 0 q I=if((time>{tf})|" + broke + "|(V(q)>1m),1,0)",
@@ -56,11 +60,15 @@ def fault_netlist(m, t_fire, title, tstop=600e-9, tmax=0.05e-9):
          *extra, "T1 n 0 out 0 Z0={j*Z1} Td={tau}", ".ends"]
     for j in range(1, N + 1):
         tf = t_fire[j - 1] if t_fire[j - 1] < 1 else 1        # 1 s = never triggered
-        L.append(f"X{j} {'0' if j == 1 else 'r%d' % (j-1)} {'load' if j == N else 'r%d' % j} q{j} sv{j} stage j={j} tf={tf:.6g}")
+        L.append(f"X{j} {'0' if j == 1 else 'r%d' % (j-1)} {'load' if j == N else 'r%d' % j} q{j} sv{j}{f' vn{j} vc{j} ir{j}' if stress else ''} stage j={j} tf={tf:.6g}")
     L += ["RLOAD load 0 {RL}", f".tran 0 {tstop:.4g} 0 {tmax:.4g} uic",
           ".meas tran Vpk MAX V(load)", ".meas tran Ppk PARAM Vpk*Vpk/RL"]
     L += [f".meas tran sw{j} MAX V(sv{j})" for j in range(1, N + 1)]
     L += [f".meas tran tc{j} WHEN V(q{j})=1m RISE=1" for j in range(1, N + 1)]
+    if stress:
+        L += [f".meas tran seg{j} MAX abs(V(vn{j}))" for j in range(1, N + 1)]
+        L += [f".meas tran imax{j} MAX abs(V(ir{j}))" for j in range(1, N + 1)]
+        L += [f".meas tran vcmin{j} MIN V(vc{j})" for j in range(1, N + 1)]
     L += [".options plotwinsize=0", ".end"]
     return "\n".join(L) + "\n"
 
@@ -90,3 +98,6 @@ if __name__ == "__main__":
          "30-stage idealized IMG benchmark (Rose 2024), three trigger orders", steps=st))
     for name, m, tf, title in fault_cases():
         open(f"sim/{name}.cir", "w").write(fault_netlist(m, tf, title))
+    pre9 = np.full(10, np.inf); pre9[8] = 0
+    open("sim/img_10stage_prefire_stress.cir", "w").write(fault_netlist(
+        real_switch(0.6), pre9, "10-stage IMG, stage 9 prefires, run at 60 %, line and capacitor stress", stress=True))

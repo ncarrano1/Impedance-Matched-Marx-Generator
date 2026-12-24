@@ -1,0 +1,89 @@
+* 10-stage IMG, stage 9 prefires, run at 60 %, line and capacitor stress
+.param Cs=7.995e-08 Ls=1.72e-07 Rs=0.07 V0=200000 vb=1.66667
+.param Z1=1.6694209 tau=1.51e-09 RL=16.694209 tsw=1e-11
+.subckt stage in out q sv vn vc ir params: j=1 tf=0
+C1 c in {Cs} IC={V0}
+L1 c k {Ls} IC=0 Rser=0
+R1 k s {Rs}
+RSW s n R=1u+1e5*exp(-limit(V(q)*1n/{tsw},0,60))
+BQ 0 q I=if((time>{tf})|(V(d)>1)|(V(q)>1m),1,0)
+CQ q 0 1n IC=0
+BV sv 0 V=abs(V(s)-V(n))
+RV sv 0 1k
+CSW s n 5e-11 IC={V0}
+BD 0 d I=if(abs(V(s)-V(n))>{vb*V0},pwr(abs(V(s)-V(n))/{vb*V0},3.44)/12.03,0)
+CD d 0 1n IC=0
+BVN vn 0 V=V(n)
+RVN vn 0 1k
+BVC vc 0 V=V(c)-V(in)
+RVC vc 0 1k
+BIR ir 0 V=(V(k)-V(s))/{Rs}
+RIR ir 0 1k
+T1 n 0 out 0 Z0={j*Z1} Td={tau}
+.ends
+X1 0 r1 q1 sv1 vn1 vc1 ir1 stage j=1 tf=1
+X2 r1 r2 q2 sv2 vn2 vc2 ir2 stage j=2 tf=1
+X3 r2 r3 q3 sv3 vn3 vc3 ir3 stage j=3 tf=1
+X4 r3 r4 q4 sv4 vn4 vc4 ir4 stage j=4 tf=1
+X5 r4 r5 q5 sv5 vn5 vc5 ir5 stage j=5 tf=1
+X6 r5 r6 q6 sv6 vn6 vc6 ir6 stage j=6 tf=1
+X7 r6 r7 q7 sv7 vn7 vc7 ir7 stage j=7 tf=1
+X8 r7 r8 q8 sv8 vn8 vc8 ir8 stage j=8 tf=1
+X9 r8 r9 q9 sv9 vn9 vc9 ir9 stage j=9 tf=0
+X10 r9 load q10 sv10 vn10 vc10 ir10 stage j=10 tf=1
+RLOAD load 0 {RL}
+.tran 0 6e-07 0 5e-11 uic
+.meas tran Vpk MAX V(load)
+.meas tran Ppk PARAM Vpk*Vpk/RL
+.meas tran sw1 MAX V(sv1)
+.meas tran sw2 MAX V(sv2)
+.meas tran sw3 MAX V(sv3)
+.meas tran sw4 MAX V(sv4)
+.meas tran sw5 MAX V(sv5)
+.meas tran sw6 MAX V(sv6)
+.meas tran sw7 MAX V(sv7)
+.meas tran sw8 MAX V(sv8)
+.meas tran sw9 MAX V(sv9)
+.meas tran sw10 MAX V(sv10)
+.meas tran tc1 WHEN V(q1)=1m RISE=1
+.meas tran tc2 WHEN V(q2)=1m RISE=1
+.meas tran tc3 WHEN V(q3)=1m RISE=1
+.meas tran tc4 WHEN V(q4)=1m RISE=1
+.meas tran tc5 WHEN V(q5)=1m RISE=1
+.meas tran tc6 WHEN V(q6)=1m RISE=1
+.meas tran tc7 WHEN V(q7)=1m RISE=1
+.meas tran tc8 WHEN V(q8)=1m RISE=1
+.meas tran tc9 WHEN V(q9)=1m RISE=1
+.meas tran tc10 WHEN V(q10)=1m RISE=1
+.meas tran seg1 MAX abs(V(vn1))
+.meas tran seg2 MAX abs(V(vn2))
+.meas tran seg3 MAX abs(V(vn3))
+.meas tran seg4 MAX abs(V(vn4))
+.meas tran seg5 MAX abs(V(vn5))
+.meas tran seg6 MAX abs(V(vn6))
+.meas tran seg7 MAX abs(V(vn7))
+.meas tran seg8 MAX abs(V(vn8))
+.meas tran seg9 MAX abs(V(vn9))
+.meas tran seg10 MAX abs(V(vn10))
+.meas tran imax1 MAX abs(V(ir1))
+.meas tran imax2 MAX abs(V(ir2))
+.meas tran imax3 MAX abs(V(ir3))
+.meas tran imax4 MAX abs(V(ir4))
+.meas tran imax5 MAX abs(V(ir5))
+.meas tran imax6 MAX abs(V(ir6))
+.meas tran imax7 MAX abs(V(ir7))
+.meas tran imax8 MAX abs(V(ir8))
+.meas tran imax9 MAX abs(V(ir9))
+.meas tran imax10 MAX abs(V(ir10))
+.meas tran vcmin1 MIN V(vc1)
+.meas tran vcmin2 MIN V(vc2)
+.meas tran vcmin3 MIN V(vc3)
+.meas tran vcmin4 MIN V(vc4)
+.meas tran vcmin5 MIN V(vc5)
+.meas tran vcmin6 MIN V(vc6)
+.meas tran vcmin7 MIN V(vc7)
+.meas tran vcmin8 MIN V(vc8)
+.meas tran vcmin9 MIN V(vc9)
+.meas tran vcmin10 MIN V(vc10)
+.options plotwinsize=0
+.end

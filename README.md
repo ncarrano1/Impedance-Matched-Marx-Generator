@@ -3,7 +3,17 @@
 An independent design study: a basic circuit model of an impedance-matched Marx generator (IMG),
 built to be extended.
 All component values come from one open-access paper (reference 1), and switch figures from
-references 3 to 6. No hardware.
+references 3 to 7. No hardware.
+
+## Summary
+
+- The model reproduces the published 30-stage peak power (458 GW). LTspice and an independent
+  Python solver agree throughout.
+- Firing stages in step with the wave does not maximise peak power. It minimises stress on the line.
+- Jitter of 2 ns per switch, which real switches achieve, barely changes the pulse.
+- At the usual 60 % of self-break, one prefire fires all 10 stages. Running at 35 % contains it.
+- A whole-stack prefire overvolts the line 1.4 to 6.9x and pushes stage current up to 1.6x normal.
+- Raising the line and load impedance 34 % costs 2 % of peak power and cuts current 15 %.
 
 ## How it works
 
@@ -124,7 +134,38 @@ matters little up to about 50 pF.
 LTspice matches the Python solver on two of these cases (stage 5 at 60 % and at 50 %): peak
 power within 0.1 % and closing times within 0.15 ns.
 
-## Not modeled yet
+## What a prefire does to the hardware
+
+Ten stages, realistic switches, run at 60 %.
+
+![Prefire stress](plots/img_stress.png)
+
+| | Normal shot | Worst whole-stack prefire |
+|---|---|---|
+| First line segment, peak | 114 kV | 786 kV (6.9x) |
+| Highest voltage anywhere on the line | 1.14 MV | 2.14 MV |
+| Load voltage, peak | 1.14 MV | 1.62 MV (1.4x) |
+| Stage current, peak | 68 kA | 110 kA (1.6x) |
+| Capacitor voltage reversal | 10 % | 10 % |
+
+The line insulation takes the worst of it, and near the grounded end most of all. The capacitors see
+no extra reversal. If the prefire is contained (run at 35 %), the first segment still reaches 393 kV.
+
+**Current is also high in a normal shot.** A comparable 100 kV, 140 nF brick capacitor is rated for 50 kA
+peak, 75 kA in a fault, and 10 % reversal (reference 7). This design runs at 68 kA with one brick per stage.
+Raising the line and load impedance together helps cheaply:
+
+| Impedance vs matched | Peak power | Stage current | Reversal | Worst prefire current |
+|---|---|---|---|---|
+| 1.00x | 78.2 GW | 68 kA | 10 % | 110 kA |
+| 1.34x (as in reference 1) | 76.3 GW | 58 kA | 2 % | 94 kA |
+| 1.60x | 73.5 GW | 52 kA | 0 % | 86 kA |
+| 1.80x | 71.0 GW | 49 kA | 0 % | 81 kA |
+
+LTspice matches the Python solver within 0.4 % on line voltage, stage current and capacitor
+voltage for a stage 9 prefire.
+
+## Not modeled
 
 Realistic switch resistance, trigger and charging circuits, line losses, stray capacitance to
 ground, shot-to-shot scatter in breakdown voltage.
@@ -135,9 +176,24 @@ ground, shot-to-shot scatter in breakdown voltage.
 - `sim/`: LTspice netlists. `img_30stage.cir` steps through the three trigger orders.
 - `faults.py`: jitter, late-switch and prefire study. LTspice versions are `sim/img_10stage_*.cir`.
 - `real_switches.py`: prefire study with switch capacitance and breakdown delay.
+- `stress.py`: line, capacitor and current stress in a prefire, and the impedance trade-off.
 - `img_model.py`: independent Python solver. `plots.py` runs the studies and draws the figure.
 - `make_spice.py`, `make_schematic.py`: regenerate the LTspice files from the design values.
 - `check_schematic.py`: turns the drawn schematic into a netlist to confirm the wiring.
+
+## Running it
+
+Needs Python 3 with NumPy 2 or newer and Matplotlib. From this folder:
+
+```
+python plots.py
+python faults.py
+python real_switches.py
+python stress.py
+```
+
+Each script prints its numbers and redraws its figure. `real_switches.py` takes about a minute.
+Netlists in `sim/` run directly in LTspice.
 
 ## References
 
@@ -148,3 +204,4 @@ ground, shot-to-shot scatter in breakdown voltage.
 4. M. E. Savage, 2017 IEEE Pulsed Power Conference (refurbished Z). Marx switch operating point.
 5. T. H. Martin, An Empirical Formula for Gas Switch Breakdown Delay, IEEE Pulsed Power Conference (1989).
 6. US Patent 9,294,085. Electrode gap of a 200 kV, 242 psia gas switch.
+7. R. Shapovalov, PhD dissertation, Idaho State University (2016), arXiv:1907.05449. Capacitor ratings.
