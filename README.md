@@ -26,7 +26,11 @@ The load for peak power is
 
 $$Z = 1.1\sqrt{L/C} + 0.8R$$
 
+![Cutaway of the stage stack and the voltage on each segment](plots/cutaway.png)
+
 ## Basic design
+
+![Circuit schematic](plots/schematic.png)
 
 | Quantity | Value |
 |---|---|
@@ -114,6 +118,10 @@ and moves to the published operating point for these switches, about 60 % of sel
 **The cascade survives.** At 60 %, a prefire at any stage still closes all 10, now in 58 to 87 ns.
 Peak load power is 1.1 to 2.0x normal, so the instant-breakdown case was not a worst case for power.
 
+![Line voltage against time, normal shot and prefire](plots/voltage_map.png)
+
+Line voltage in a normal shot and in a stage 5 prefire. The V shape is the cascade spreading both ways from stage 5.
+
 | Run at, % of self-break | Prefires (of 10) that fire every stage | Same, if breakdown progress resets between voltage peaks |
 |---|---|---|
 | 60 % | 10 | 10 |
@@ -177,19 +185,21 @@ ground, shot-to-shot scatter in breakdown voltage.
 - `faults.py`: jitter, late-switch and prefire study. LTspice versions are `sim/img_10stage_*.cir`.
 - `real_switches.py`: prefire study with switch capacitance and breakdown delay.
 - `stress.py`: line, capacitor and current stress in a prefire, and the impedance trade-off.
+- `diagrams.py`: draws the schematic, the cutaway and the line-voltage map.
 - `img_model.py`: independent Python solver. `plots.py` runs the studies and draws the figure.
 - `make_spice.py`, `make_schematic.py`: regenerate the LTspice files from the design values.
 - `check_schematic.py`: turns the drawn schematic into a netlist to confirm the wiring.
 
 ## Running it
 
-Needs Python 3 with NumPy 2 or newer and Matplotlib. From this folder:
+Needs Python 3 with NumPy 2 or newer and Matplotlib, plus schemdraw for the schematic (`pip install schemdraw`). From this folder:
 
 ```
 python plots.py
 python faults.py
 python real_switches.py
 python stress.py
+python diagrams.py
 ```
 
 Each script prints its numbers and redraws its figure. `real_switches.py` takes about a minute.
